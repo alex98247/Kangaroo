@@ -48,7 +48,7 @@
 #define MADDS(r,a,b,c) asm volatile ("madc.hi.s64 %0, %1, %2, %3;" : "=l"(r) : "l"(a), "l"(b), "l"(c));
 
 // Jump distance
-__device__ __constant__ uint64_t jD[NB_JUMP][2];
+__device__ __constant__ uint64_t jD[NB_JUMP][DIST_WORDS];
 // jump points
 __device__ __constant__ uint64_t jPx[NB_JUMP][4];
 __device__ __constant__ uint64_t jPy[NB_JUMP][4];
@@ -122,6 +122,24 @@ __device__ __constant__ uint64_t _O[] = { 0xBFD25E8CD0364141ULL,0xBAAEDCE6AF48A0
 
 // ---------------------------------------------------------------------------------------
 
+// 256bit accumulate, for the kangaroo travelled distance. Carry has to run
+// through all four words -- truncating at 128 bits is what capped the search
+// interval at 125 bits and silently corrupted the recovered key beyond it.
+#define Add256(r,a) { \
+  UADDO1((r)[0], (a)[0]); \
+  UADDC1((r)[1], (a)[1]); \
+  UADDC1((r)[2], (a)[2]); \
+  UADD1((r)[3], (a)[3]);}
+
+// Distance accumulate at whichever width is compiled in.
+#if DIST_WORDS == 4
+#define AddDist(r,a) Add256(r,a)
+#else
+#define AddDist(r,a) Add128(r,a)
+#endif
+
+// ---------------------------------------------------------------------------------------
+
 #define Neg(r) {\
 USUBO(r[0],0ULL,r[0]); \
 USUBC(r[1],0ULL,r[1]); \
@@ -170,173 +188,7 @@ USUB(r[4],0ULL,r[4]); }
 
 // ---------------------------------------------------------------------------------------
 
-#define OutputDP(x,d,idx) {\
-out[pos*ITEM_SIZE32 + 1] = ((uint32_t *)x)[0]; \
-out[pos*ITEM_SIZE32 + 2] = ((uint32_t *)x)[1]; \
-out[pos*ITEM_SIZE32 + 3] = ((uint32_t *)x)[2]; \
-out[pos*ITEM_SIZE32 + 4] = ((uint32_t *)x)[3]; \
-out[pos*ITEM_SIZE32 + 5] = ((uint32_t *)x)[4]; \
-out[pos*ITEM_SIZE32 + 6] = ((uint32_t *)x)[5]; \
-out[pos*ITEM_SIZE32 + 7] = ((uint32_t *)x)[6]; \
-out[pos*ITEM_SIZE32 + 8] = ((uint32_t *)x)[7]; \
-out[pos*ITEM_SIZE32 + 9] = ((uint32_t *)d)[0]; \
-out[pos*ITEM_SIZE32 + 10] = ((uint32_t *)d)[1]; \
-out[pos*ITEM_SIZE32 + 11] = ((uint32_t *)d)[2]; \
-out[pos*ITEM_SIZE32 + 12] = ((uint32_t *)d)[3]; \
-out[pos*ITEM_SIZE32 + 13] = ((uint32_t *)idx)[0]; \
-out[pos*ITEM_SIZE32 + 14] = ((uint32_t *)idx)[1]; \
-}
-
-// ---------------------------------------------------------------------------------------
-
-#ifdef USE_SYMMETRY
-__device__ void LoadKangaroos(uint64_t *a,uint64_t px[GPU_GRP_SIZE][4],uint64_t py[GPU_GRP_SIZE][4],uint64_t dist[GPU_GRP_SIZE][2],uint64_t *jumps) {
-#else
-__device__ void LoadKangaroos(uint64_t * a,uint64_t px[GPU_GRP_SIZE][4],uint64_t py[GPU_GRP_SIZE][4],uint64_t dist[GPU_GRP_SIZE][2]) {
-#endif
-
-  __syncthreads();
-
-  for(int g = 0; g<GPU_GRP_SIZE; g++) {
-    
-    uint64_t *x64 = (uint64_t *)px[g];
-    uint64_t *y64 = (uint64_t *)py[g];
-    uint64_t *d64 = (uint64_t *)dist[g];
-    uint32_t stride = g * KSIZE * blockDim.x;
-
-    x64[0] = (a)[IDX + 0 * blockDim.x + stride];
-    x64[1] = (a)[IDX + 1 * blockDim.x + stride];
-    x64[2] = (a)[IDX + 2 * blockDim.x + stride];
-    x64[3] = (a)[IDX + 3 * blockDim.x + stride];
-
-    y64[0] = (a)[IDX + 4 * blockDim.x + stride];
-    y64[1] = (a)[IDX + 5 * blockDim.x + stride];
-    y64[2] = (a)[IDX + 6 * blockDim.x + stride];
-    y64[3] = (a)[IDX + 7 * blockDim.x + stride];
-
-    d64[0] = (a)[IDX + 8 * blockDim.x + stride];
-    d64[1] = (a)[IDX + 9 * blockDim.x + stride];
-
-#ifdef USE_SYMMETRY
-    jumps[g] = (a)[IDX + 10 * blockDim.x + stride];
-#endif
-  }
-
-}
-
-__device__ void LoadDists(uint64_t* a,uint64_t dist[GPU_GRP_SIZE][2]) {
-
-  __syncthreads();
-
-  for(int g = 0; g < GPU_GRP_SIZE; g++) {
-
-    uint64_t* d64 = (uint64_t*)dist[g];
-    uint32_t stride = g * KSIZE * blockDim.x;
-
-    d64[0] = (a)[IDX + 8 * blockDim.x + stride];
-    d64[1] = (a)[IDX + 9 * blockDim.x + stride];
-
-  }
-
-}
-
-__device__ void LoadKangaroo(uint64_t* a,uint32_t stride,uint64_t px[4],uint64_t py[4]) {
-
-  uint64_t* x64 = (uint64_t*)px;
-  uint64_t* y64 = (uint64_t*)py;
-
-  x64[0] = (a)[IDX + 0 * blockDim.x + stride];
-  x64[1] = (a)[IDX + 1 * blockDim.x + stride];
-  x64[2] = (a)[IDX + 2 * blockDim.x + stride];
-  x64[3] = (a)[IDX + 3 * blockDim.x + stride];
-
-  y64[0] = (a)[IDX + 4 * blockDim.x + stride];
-  y64[1] = (a)[IDX + 5 * blockDim.x + stride];
-  y64[2] = (a)[IDX + 6 * blockDim.x + stride];
-  y64[3] = (a)[IDX + 7 * blockDim.x + stride];
-
-}
-
-__device__ void LoadKangaroo(uint64_t* a,uint32_t stride,uint64_t px[4]) {
-
-  uint64_t* x64 = (uint64_t*)px;
-
-  x64[0] = (a)[IDX + 0 * blockDim.x + stride];
-  x64[1] = (a)[IDX + 1 * blockDim.x + stride];
-  x64[2] = (a)[IDX + 2 * blockDim.x + stride];
-  x64[3] = (a)[IDX + 3 * blockDim.x + stride];
-
-}
-
-// ---------------------------------------------------------------------------------------
-
-#ifdef USE_SYMMETRY
-__device__ void StoreKangaroos(uint64_t *a,uint64_t px[GPU_GRP_SIZE][4],uint64_t py[GPU_GRP_SIZE][4],uint64_t dist[GPU_GRP_SIZE][2],uint64_t *jumps) {
-#else
-__device__ void StoreKangaroos(uint64_t * a,uint64_t px[GPU_GRP_SIZE][4],uint64_t py[GPU_GRP_SIZE][4],uint64_t dist[GPU_GRP_SIZE][2]) {
-#endif
-
-  __syncthreads();
-
-  for(int g = 0; g < GPU_GRP_SIZE; g++) {
-    uint64_t *x64 = (uint64_t *)px[g];
-    uint64_t *y64 = (uint64_t *)py[g];
-    uint64_t *d64 = (uint64_t *)dist[g];
-    uint32_t stride = g * KSIZE * blockDim.x;
-
-    (a)[IDX + 0 * blockDim.x + stride] = x64[0];
-    (a)[IDX + 1 * blockDim.x + stride] = x64[1];
-    (a)[IDX + 2 * blockDim.x + stride] = x64[2];
-    (a)[IDX + 3 * blockDim.x + stride] = x64[3];
-
-    (a)[IDX + 4 * blockDim.x + stride] = y64[0];
-    (a)[IDX + 5 * blockDim.x + stride] = y64[1];
-    (a)[IDX + 6 * blockDim.x + stride] = y64[2];
-    (a)[IDX + 7 * blockDim.x + stride] = y64[3];
-
-    (a)[IDX + 8 * blockDim.x + stride] = d64[0];
-    (a)[IDX + 9 * blockDim.x + stride] = d64[1];
-
-#ifdef USE_SYMMETRY
-    (a)[IDX + 10 * blockDim.x + stride] = jumps[g];
-#endif
-  }
-
-}
-
-__device__ void StoreKangaroo(uint64_t* a,uint32_t stride,uint64_t px[4],uint64_t py[4]) {
-
-  uint64_t* x64 = (uint64_t*)px;
-  uint64_t* y64 = (uint64_t*)py;
-
-  (a)[IDX + 0 * blockDim.x + stride] = x64[0];
-  (a)[IDX + 1 * blockDim.x + stride] = x64[1];
-  (a)[IDX + 2 * blockDim.x + stride] = x64[2];
-  (a)[IDX + 3 * blockDim.x + stride] = x64[3];
-
-  (a)[IDX + 4 * blockDim.x + stride] = y64[0];
-  (a)[IDX + 5 * blockDim.x + stride] = y64[1];
-  (a)[IDX + 6 * blockDim.x + stride] = y64[2];
-  (a)[IDX + 7 * blockDim.x + stride] = y64[3];
-
-}
-
-__device__ void StoreDists(uint64_t* a,uint64_t dist[GPU_GRP_SIZE][2]) {
-
-  __syncthreads();
-
-  for(int g = 0; g < GPU_GRP_SIZE; g++) {
-    uint64_t* d64 = (uint64_t*)dist[g];
-    uint32_t stride = g * KSIZE * blockDim.x;
-
-    (a)[IDX + 8 * blockDim.x + stride] = d64[0];
-    (a)[IDX + 9 * blockDim.x + stride] = d64[1];
-
-  }
-
-}
-
-// ---------------------------------------------------------------------------------------
+#include "GPUDistance.h"
 
 __device__ void ShiftR62(uint64_t r[5]) {
 

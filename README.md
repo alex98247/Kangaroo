@@ -1,7 +1,8 @@
 # Pollard's kangaroo for SECPK1
 
 A Pollard's kangaroo interval ECDLP solver for SECP256K1 (based on VanitySearch engine).\
-**This program is limited to a 125bit interval search.**
+**The default build supports intervals up to 125 bits. Build with `make wide=1`
+for 256-bit distances and intervals up to 253 bits.**
 
 # Feature
 
@@ -332,6 +333,55 @@ make CXX="clang++ -arch x86_64" all
 
 This requires Rosetta to run on Apple Silicon. GPU execution uses NVIDIA CUDA;
 this build does not use the Apple GPU.
+
+## Extended distances (CPU and CUDA)
+
+Use `wide=1` to preserve distances above 128 bits throughout CPU and GPU
+processing, DP tables, network transfers, backups, and work-file merges:
+
+```sh
+make -j4 wide=1 all test
+./kangaroo -t 4 -o result140.txt in140.txt
+```
+
+On a Linux machine with NVIDIA CUDA, specify the installed toolkit, a supported
+host compiler, and the GPU's compute capability (86 is an example):
+
+```sh
+make -j4 wide=1 gpu=1 ccap=86 CUDA=/usr/local/cuda CXXCUDA=/usr/bin/g++ all
+./kangaroo -t 0 -gpu -o result140.txt in140.txt
+./kangaroo -gpu -check
+```
+
+The GPU check uses 139-bit distances in a wide build, including a carry across
+the low 128 bits. `make test` checks packing, signed distances, duplicate and
+collision detection, table serialization and merging, overflow rejection, and
+the actual CUDA transfer helpers on the CPU. These buffer tests do not replace
+running `-gpu -check` on NVIDIA hardware.
+
+`make all` keeps the original 128-bit format. Each width has its own object
+directory. Work files and network peers must use the same width; incompatible
+files and protocol versions are rejected. Over-limit ranges and distances stop
+with an error instead of losing bits. CUDA symmetry (`USE_SYMMETRY`) requires
+`wide=1`, because its distance negation uses four 64-bit words.
+
+At startup, the executable prints its build type (`standard` or `wide`), CPU/CUDA
+support, distance width, and maximum interval size. If the input interval is too
+large, a `WARNING` explains the limit and how to rebuild or reduce the interval;
+the search stops before any kangaroos start. The limit applies to the bit length
+of `end - start`, not the absolute private key size. Requesting `-gpu` in a CPU
+build also prints a warning and continues with CPU support only.
+
+With wide distances, each DP entry grows from 32 to 48 bytes, each network DP
+from 40 to 56 bytes, and GPU kangaroo storage from 80 to 96 bytes (without
+symmetry). CPU walk arithmetic already uses full-width `Int` values. Throughput
+depends on memory pressure and hardware; the wider format does not reduce the
+number of group operations needed to search a range.
+
+The distance-format changes are based on
+[upstream PR #158](https://github.com/JeanLucPons/Kangaroo/pull/158), with native
+ARM64 builds, additional partition-copy and protocol checks, GPU layout fixes,
+and executable regression tests in this tree.
 
 ## Linux
 

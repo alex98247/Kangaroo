@@ -24,6 +24,20 @@
 // Use symmetry
 //#define USE_SYMMETRY
 
+// Travelled-distance field width.
+//
+// The default keeps the original 128-bit layout and 125-bit interval limit.
+// Build with make wide=1 (or define WIDE_DIST) for 256-bit distances and
+// intervals up to 253 bits. Both formats reserve two bits for sign and type.
+// Work files and network peers must use the same distance width.
+//#define WIDE_DIST
+
+#ifdef WIDE_DIST
+#define DIST_WORDS 4
+#else
+#define DIST_WORDS 2
+#endif
+
 // Number of random jumps
 // Max 512 for the GPU
 #define NB_JUMP 32

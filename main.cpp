@@ -172,6 +172,18 @@ int main(int argc, char* argv[]) {
   printf("Kangaroo v" RELEASE "\n");
 #endif
 
+#ifdef WIDE_DIST
+  printf("Build: wide");
+#else
+  printf("Build: standard");
+#endif
+#ifdef WITHGPU
+  printf(", CPU + CUDA\n");
+#else
+  printf(", CPU only\n");
+#endif
+  printf("Distance storage: %d bits (max interval %d bits)\n",64*DIST_WORDS,MAX_INTERVAL_BITS);
+
   // Global Init
   Timer::Init();
   rseed(Timer::getSeed32());
@@ -307,6 +319,20 @@ int main(int argc, char* argv[]) {
     }
 
   }
+
+#ifndef WITHGPU
+  if(gpuEnable) {
+    ::fflush(stdout);
+    ::fprintf(stderr,"WARNING: -gpu requested, but this build has no CUDA support.\n"
+                     "Rebuild with make "
+#ifdef WIDE_DIST
+                     "wide=1 "
+#endif
+                     "gpu=1 all and your CUDA, CXXCUDA and ccap options.\n"
+                     "Continuing with CPU support only.\n");
+    gpuEnable = false;
+  }
+#endif
 
   if(gridSize.size() == 0) {
     for(int i = 0; i < gpuId.size(); i++) {

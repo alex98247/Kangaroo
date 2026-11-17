@@ -9,6 +9,7 @@ CXX        ?= g++
 CUDA       ?= /usr/local/cuda-8.0
 CXXCUDA    ?= /usr/bin/g++-4.8
 NVCC       ?= $(CUDA)/bin/nvcc
+TARGET     ?= kangaroo
 
 # Use the compiler target so cross-compilers select the right CPU flags too.
 ARCH       := $(firstword $(subst -, ,$(shell $(CXX) -dumpmachine)))
@@ -20,7 +21,7 @@ else
 $(error Unsupported CPU architecture: $(ARCH). Use an x86-64 or ARM64 compiler)
 endif
 
-OBJDIR     = obj/$(ARCH)$(if $(gpu),-gpu,-cpu)$(if $(debug),-debug,-release)
+OBJDIR     = obj/$(ARCH)$(if $(gpu),-gpu,-cpu)$(if $(debug),-debug,-release)$(if $(filter 1,$(wide)),-wide,)
 
 SRC = SECPK1/IntGroup.cpp main.cpp SECPK1/Random.cpp \
       Timer.cpp SECPK1/Int.cpp SECPK1/IntMod.cpp \
@@ -30,8 +31,15 @@ SRC = SECPK1/IntGroup.cpp main.cpp SECPK1/Random.cpp \
 
 OBJET = $(addprefix $(OBJDIR)/,$(SRC:.cpp=.o))
 TESTBIN = $(OBJDIR)/int_arithmetic_test
+DISTTESTBIN = $(OBJDIR)/distance_test
+GPUTESTBIN = $(OBJDIR)/gpu_layout_test
+DISTTESTOBJ = $(filter $(OBJDIR)/SECPK1/%.o $(OBJDIR)/Timer.o $(OBJDIR)/HashTable.o,$(OBJET))
 
-CPPFLAGS  += -I.
+ifeq ($(wide),1)
+BUILD_CPPFLAGS += -DWIDE_DIST
+endif
+
+BUILD_CPPFLAGS += -I.
 CXXFLAGS  += -Wno-unused-result -Wno-write-strings
 LFLAGS    += -lpthread
 
@@ -47,17 +55,17 @@ endif
 
 ifdef gpu
 OBJET     += $(OBJDIR)/GPU/GPUEngine.o
-CPPFLAGS  += -DWITHGPU -I$(CUDA)/include
+BUILD_CPPFLAGS += -DWITHGPU -I$(CUDA)/include
 LFLAGS    += -L$(CUDA)/lib64 -lcudart
 
-$(OBJDIR)/GPU/GPUEngine.o: GPU/GPUEngine.cu GPU/GPUEngine.h GPU/GPUMath.h GPU/GPUCompute.h SECPK1/Int.h Constants.h
+$(OBJDIR)/GPU/GPUEngine.o: GPU/GPUEngine.cu GPU/GPUEngine.h GPU/GPUMath.h GPU/GPUDistance.h GPU/GPUCompute.h SECPK1/Int.h Constants.h
 	@mkdir -p $(dir $@)
-	$(NVCC) $(NVCCFLAGS) -maxrregcount=0 --ptxas-options=-v --compile --compiler-options -fPIC -ccbin $(CXXCUDA) -m64 -I$(CUDA)/include -gencode=arch=compute_$(ccap),code=sm_$(ccap) -o $@ -c $<
+	$(NVCC) $(CPPFLAGS) $(BUILD_CPPFLAGS) $(NVCCFLAGS) -std=c++11 -maxrregcount=0 --ptxas-options=-v --compile --compiler-options -fPIC -ccbin $(CXXCUDA) -m64 -I$(CUDA)/include -gencode=arch=compute_$(ccap),code=sm_$(ccap) -o $@ -c $<
 endif
 
 $(OBJDIR)/%.o: %.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(ARCHFLAGS) -MMD -MP -o $@ -c $<
+	$(CXX) $(CPPFLAGS) $(BUILD_CPPFLAGS) $(CXXFLAGS) $(ARCHFLAGS) -MMD -MP -o $@ -c $<
 
 .PHONY: all bsgs test clean
 
@@ -66,17 +74,27 @@ all: bsgs
 # Keep the original target name and relink when switching build configurations.
 bsgs: $(OBJET)
 	@echo Making Kangaroo...
-	$(CXX) $(ARCHFLAGS) $(LDFLAGS) $(OBJET) $(LFLAGS) $(LDLIBS) -o kangaroo
+	$(CXX) $(ARCHFLAGS) $(LDFLAGS) $(OBJET) $(LFLAGS) $(LDLIBS) -o $(TARGET)
 
 $(TESTBIN): tests/int_arithmetic.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(ARCHFLAGS) -MMD -MP -MF $@.d $(LDFLAGS) -o $@ $< $(LDLIBS)
+	$(CXX) $(CPPFLAGS) $(BUILD_CPPFLAGS) $(CXXFLAGS) $(ARCHFLAGS) -MMD -MP -MF $@.d $(LDFLAGS) -o $@ $< $(LDLIBS)
 
-test: $(TESTBIN)
+$(DISTTESTBIN): tests/distance.cpp $(DISTTESTOBJ)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(BUILD_CPPFLAGS) $(CXXFLAGS) $(ARCHFLAGS) -MMD -MP -MF $@.d $(LDFLAGS) -o $@ $< $(DISTTESTOBJ) $(LFLAGS) $(LDLIBS)
+
+$(GPUTESTBIN): tests/gpu_layout.cpp GPU/GPUDistance.h GPU/GPUEngine.h Constants.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(BUILD_CPPFLAGS) $(CXXFLAGS) $(ARCHFLAGS) -MMD -MP -MF $@.d $(LDFLAGS) -o $@ $< $(LDLIBS)
+
+test: $(TESTBIN) $(DISTTESTBIN) $(GPUTESTBIN)
 	./$(TESTBIN)
+	./$(DISTTESTBIN)
+	./$(GPUTESTBIN)
 
 clean:
 	@echo Cleaning $(OBJDIR)...
-	@rm -f $(OBJET) $(OBJET:.o=.d) $(TESTBIN) $(TESTBIN).d
+	@rm -f $(OBJET) $(OBJET:.o=.d) $(TESTBIN) $(TESTBIN).d $(DISTTESTBIN) $(DISTTESTBIN).d $(GPUTESTBIN) $(GPUTESTBIN).d
 
--include $(OBJET:.o=.d) $(TESTBIN).d
+-include $(OBJET:.o=.d) $(TESTBIN).d $(DISTTESTBIN).d $(GPUTESTBIN).d

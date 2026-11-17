@@ -313,7 +313,7 @@ bool Kangaroo::AddToTable(Int *pos,Int *dist,uint32_t kType) {
 
 }
 
-bool Kangaroo::AddToTable(uint64_t h,int128_t *x,int128_t *d) {
+bool Kangaroo::AddToTable(uint64_t h,int128_t *x,dist_t *d) {
 
   int addStatus = hashTable.Add(h,x,d);
   if(addStatus== ADD_COLLISION) {
@@ -876,9 +876,35 @@ void Kangaroo::ComputeExpected(double dp,double *op,double *ram,double *overHead
 
 void Kangaroo::InitRange() {
 
+  if(rangeStart.IsGreaterOrEqual(&rangeEnd)) {
+    ::fprintf(stderr,"Invalid range: start must be below end.\n");
+    ::exit(EXIT_FAILURE);
+  }
   rangeWidth.Set(&rangeEnd);
   rangeWidth.Sub(&rangeStart);
   rangePower = rangeWidth.GetBitLength();
+  if(rangePower > MAX_INTERVAL_BITS) {
+    ::fflush(stdout);
+    ::fprintf(stderr,"WARNING: Search interval is too large for this build.\n"
+                     "Range is %d bits; this build supports intervals up to %d bits (%d-bit distances).\n",
+              rangePower,MAX_INTERVAL_BITS,64*DIST_WORDS);
+#ifndef WIDE_DIST
+    if(rangePower <= 253) {
+#ifdef WITHGPU
+      ::fprintf(stderr,"Rebuild with make wide=1 gpu=1 all and the same CUDA, CXXCUDA and ccap options.\n");
+#else
+      ::fprintf(stderr,"Rebuild with make wide=1 all for 256-bit distances (max interval 253 bits).\n");
+#endif
+    } else {
+      ::fprintf(stderr,"Even a wide=1 build supports at most 253 bits. Reduce the search interval.\n");
+    }
+#else
+    ::fprintf(stderr,"This is already a wide=1 build. Reduce the search interval to %d bits or less.\n",
+              MAX_INTERVAL_BITS);
+#endif
+    ::fprintf(stderr,"Search aborted before starting kangaroos.\n");
+    ::exit(EXIT_FAILURE);
+  }
   ::printf("Range width: 2^%d\n",rangePower);
   rangeWidthDiv2.Set(&rangeWidth);
   rangeWidthDiv2.ShiftR(1);
@@ -917,6 +943,10 @@ void Kangaroo::Run(int nbThread,std::vector<int> gpuId,std::vector<int> gridSize
   nbCPUThread = nbThread;
   nbGPUThread = (useGpu ? (int)gpuId.size() : 0);
   totalRW = 0;
+
+  // Validate local inputs before querying GPUs or allocating worker state.
+  if(!clientMode)
+    InitRange();
 
 #ifndef WITHGPU
 
@@ -970,7 +1000,8 @@ void Kangaroo::Run(int nbThread,std::vector<int> gpuId,std::vector<int> gridSize
       saveKangaroo = true;
   }
 
-  InitRange();
+  if(clientMode)
+    InitRange();
   CreateJumpTable();
 
   ::printf("Number of kangaroos: 2^%.2f\n",log2((double)totalRW));
@@ -1081,5 +1112,4 @@ void Kangaroo::Run(int nbThread,std::vector<int> gpuId,std::vector<int> gridSize
   ::printf("\nDone: Total time %s \n" , GetTimeStr(t1-t0+offsetTime).c_str());
 
 }
-
 

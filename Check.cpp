@@ -57,7 +57,7 @@ uint32_t Kangaroo::CheckHash(uint32_t h,uint32_t nbItem,HashTable* hT,FILE* f) {
     items = (ENTRY*)malloc(nbItem * sizeof(ENTRY));
 
     for(uint32_t i = 0; i < nbItem; i++) {
-      ::fread(items+i,32,1,f);
+      ::fread(items+i,ENTRY_SIZE,1,f);
       e = items + i;
       Int dist;
       uint32_t kType;
@@ -469,11 +469,19 @@ void Kangaroo::Check(std::vector<int> gpuId,std::vector<int> gridSize) {
   // Check gpu
   if(useGpu) {
 
+#ifdef WIDE_DIST
+    rangePower = 139;
+    rangeStart.SetBase16("80000000000000000000000000000000000");
+    rangeEnd.SetBase16("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+    Int k1;
+    k1.SetBase16("80000000000000000000000000000123000");
+#else
     rangePower = 64;
     rangeStart.SetBase16("5B3F38AF935A3640D158E871CE6E9666DB862636383386EE0000000000000000");
     rangeEnd.SetBase16("5B3F38AF935A3640D158E871CE6E9666DB862636383386EEFFFFFFFFFFFFFFFF");
     Int k1;
     k1.SetBase16("5B3F38AF935A3640D158E871CE6E9666DB862636383386EE0000000000123000");
+#endif
     Point P = secp->ComputePublicKey(&k1);
     CreateJumpTable();
     keysToSearch.clear();
@@ -510,6 +518,13 @@ void Kangaroo::Check(std::vector<int> gpuId,std::vector<int> gridSize) {
     keyToSearch = secp->ComputePublicKey(&pk);
 
     CreateHerd(nb,cpuPx,cpuPy,cpuD,TAME);
+#ifdef WIDE_DIST
+    // Force the first jump to carry from the low 128 bits into word 2.
+    cpuD[0].SetBase16("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+    Point carryPoint = secp->ComputePublicKey(&cpuD[0]);
+    cpuPx[0].Set(&carryPoint.x);
+    cpuPy[0].Set(&carryPoint.y);
+#endif
     for(int i=0;i<nb;i++) lastJump[i]=NB_JUMP;
 
     CreateJumpTable();
@@ -519,7 +534,7 @@ void Kangaroo::Check(std::vector<int> gpuId,std::vector<int> gridSize) {
     h.SetKangaroos(cpuPx,cpuPy,cpuD);
 
     // Test single
-    uint64_t r = rndl() % nb;
+    uint64_t r = 1 + rndl() % (nb - 1);
     CreateHerd(1,&cpuPx[r],&cpuPy[r],&cpuD[r],r % 2);
     h.SetKangaroo(r,&cpuPx[r],&cpuPy[r],&cpuD[r]);
 
