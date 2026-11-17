@@ -303,9 +303,43 @@ Visual Studio 2015 + Cuda 8 => Take project files in VC_CUDA8\
 Visual Sutido 2017 + Cuda 10 => Take project files in VC_CUDA10 (project files might be out of date)\
 Visual Studio 2019 + Cuda10.2 => Take project files in VC_CUDA102\
 
+## macOS (Apple Silicon)
+
+Install the Xcode Command Line Tools (`xcode-select --install`), then build the
+native ARM64 CPU executable from the Kangaroo directory:
+
+```sh
+make -j4 all
+./kangaroo -v
+```
+
+The Makefile detects the compiler's target architecture. ARM64 uses 128-bit
+integer arithmetic and NEON; x86-64 keeps its assembly and SSE implementations.
+Object files are separated by architecture, CPU/CUDA mode, and debug/release mode.
+No CUDA installation is needed for CPU builds.
+
+```sh
+make test         # Arithmetic boundary cases
+./kangaroo -check # Full built-in arithmetic and public-key checks
+make debug=1 all  # Debug build
+```
+
+To build an Intel macOS executable with Clang instead:
+
+```sh
+make CXX="clang++ -arch x86_64" all
+```
+
+This requires Rosetta to run on Apple Silicon. GPU execution uses NVIDIA CUDA;
+this build does not use the Apple GPU.
+
 ## Linux
 
-Install CUDA SDK.\
+For a CPU build on x86-64 or ARM64, install `make` and a C++ compiler (GCC >= 7 or
+Clang), then run `make -j4 all`. Run `make test` to check the arithmetic primitives.
+The same build commands work on both architectures.
+
+For an NVIDIA GPU build, install CUDA SDK.\
 Depending on the CUDA SDK version and on your Linux distribution you may need to install an older g++ (just for the CUDA SDK).\
 Edit the makefile and set up the good CUDA SDK path and appropriate compiler for nvcc. 
 

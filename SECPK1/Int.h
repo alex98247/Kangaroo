@@ -213,6 +213,45 @@ private:
 
 #ifndef WIN64
 
+#if defined(__aarch64__) || defined(__arm64__)
+
+// ARM64 compilers provide full-width arithmetic without x86 intrinsics.
+static uint64_t inline _umul128(uint64_t a, uint64_t b, uint64_t *h) {
+  unsigned __int128 product = (unsigned __int128)a * b;
+  *h = (uint64_t)(product >> 64);
+  return (uint64_t)product;
+}
+
+static int64_t inline _mul128(int64_t a, int64_t b, int64_t *h) {
+  __int128 product = (__int128)a * b;
+  *h = (int64_t)(product >> 64);
+  return (int64_t)product;
+}
+
+static uint64_t inline _udiv128(uint64_t hi, uint64_t lo, uint64_t d, uint64_t *r) {
+  unsigned __int128 dividend = ((unsigned __int128)hi << 64) | lo;
+  *r = (uint64_t)(dividend % d);
+  return (uint64_t)(dividend / d);
+}
+
+static unsigned char inline _addcarry_u64(unsigned char carry, uint64_t a, uint64_t b, uint64_t *result) {
+  unsigned __int128 sum = (unsigned __int128)a + b + carry;
+  *result = (uint64_t)sum;
+  return (unsigned char)(sum >> 64);
+}
+
+static unsigned char inline _subborrow_u64(unsigned char borrow, uint64_t a, uint64_t b, uint64_t *result) {
+  unsigned __int128 subtrahend = (unsigned __int128)b + borrow;
+  *result = a - (uint64_t)subtrahend;
+  return (unsigned char)((unsigned __int128)a < subtrahend);
+}
+
+#else
+
+#ifdef __clang__
+#include <x86intrin.h>
+#endif
+
 // Missing intrinsics
 static uint64_t inline _umul128(uint64_t a, uint64_t b, uint64_t *h) {
   uint64_t rhi;
@@ -238,19 +277,34 @@ static uint64_t inline _udiv128(uint64_t hi, uint64_t lo, uint64_t d,uint64_t *r
   return q;  
 }
 
+#ifndef __clang__
 static uint64_t inline __rdtsc() {
   uint32_t h;
   uint32_t l;
   __asm__( "rdtsc;" :"=d"(h),"=a"(l));
   return (uint64_t)h << 32 | (uint64_t)l;
 }
+#endif
 
-#define __shiftright128(a,b,n) ((a)>>(n))|((b)<<(64-(n)))
-#define __shiftleft128(a,b,n) ((b)<<(n))|((a)>>(64-(n)))
-
-
+#ifdef __clang__
+#define _subborrow_u64(a,b,c,d) __builtin_ia32_subborrow_u64(a,b,c,(long long unsigned int*)d);
+#else
 #define _subborrow_u64(a,b,c,d) __builtin_ia32_sbb_u64(a,b,c,(long long unsigned int*)d);
+#endif
 #define _addcarry_u64(a,b,c,d) __builtin_ia32_addcarryx_u64(a,b,c,(long long unsigned int*)d);
+
+#endif // ARM64 / x86-64
+
+static uint64_t inline __shiftright128(uint64_t lo, uint64_t hi, unsigned char n) {
+  n &= 63;
+  return n == 0 ? lo : (lo >> n) | (hi << (64 - n));
+}
+
+static uint64_t inline __shiftleft128(uint64_t lo, uint64_t hi, unsigned char n) {
+  n &= 63;
+  return n == 0 ? hi : (hi << n) | (lo >> (64 - n));
+}
+
 #define _byteswap_uint64 __builtin_bswap64
 #define LZC(x) __builtin_clzll(x)
 #define TZC(x) __builtin_ctzll(x)

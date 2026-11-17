@@ -16,7 +16,11 @@
 */
 
 #include "Int.h"
+#if defined(__aarch64__) || defined(__arm64__)
+#include <arm_neon.h>
+#else
 #include <emmintrin.h>
+#endif
 #include <string.h>
 
 #define MAX(x,y) (((x)>(y))?(x):(y))
@@ -221,6 +225,11 @@ void Int::DivStep62(Int* u,Int* v,int64_t* eta,int* pos,int64_t* uu,int64_t* uv,
 
   bitCount = 62;
 
+#if defined(__aarch64__) || defined(__arm64__)
+  uint64x2_t _u = {1,0};
+  uint64x2_t _v = {0,1};
+  uint64x2_t _t;
+#else
   __m128i _u;
   __m128i _v;
   __m128i _t;
@@ -236,6 +245,7 @@ void Int::DivStep62(Int* u,Int* v,int64_t* eta,int* pos,int64_t* uu,int64_t* uv,
   ((int64_t *)&_v)[0] = 0;
   ((int64_t *)&_v)[1] = 1;
 #endif
+#endif
 
   while(true) {
 
@@ -243,7 +253,11 @@ void Int::DivStep62(Int* u,Int* v,int64_t* eta,int* pos,int64_t* uu,int64_t* uv,
     uint64_t zeros = TZC(v0 | 1ULL << bitCount);
     vh >>= zeros;
     v0 >>= zeros;
+#if defined(__aarch64__) || defined(__arm64__)
+    _u = vshlq_u64(_u,vdupq_n_s64((int64_t)zeros));
+#else
     _u = _mm_slli_epi64(_u,(int)zeros);
+#endif
     bitCount -= (int)zeros;
 
     if(bitCount <= 0) {
@@ -258,11 +272,20 @@ void Int::DivStep62(Int* u,Int* v,int64_t* eta,int* pos,int64_t* uu,int64_t* uv,
 
     vh -= uh;
     v0 -= u0;
+#if defined(__aarch64__) || defined(__arm64__)
+    _v = vsubq_u64(_v,_u);
+#else
     _v = _mm_sub_epi64(_v,_u);
+#endif
 
   }
 
-#ifdef WIN64
+#if defined(__aarch64__) || defined(__arm64__)
+  *uu = (int64_t)vgetq_lane_u64(_u,0);
+  *uv = (int64_t)vgetq_lane_u64(_u,1);
+  *vu = (int64_t)vgetq_lane_u64(_v,0);
+  *vv = (int64_t)vgetq_lane_u64(_v,1);
+#elif defined(WIN64)
   *uu = _u.m128i_u64[0];
   *uv = _u.m128i_u64[1];
   *vu = _v.m128i_u64[0];
@@ -873,7 +896,7 @@ void Int::MontgomeryMult(Int *a, Int *b) {
 void Int::ModMulK1(Int *a, Int *b) {
 
 #ifndef WIN64
-#if (__GNUC__ > 7) || (__GNUC__ == 7 && (__GNUC_MINOR__ > 2))
+#if defined(__clang__) || (__GNUC__ > 7) || (__GNUC__ == 7 && (__GNUC_MINOR__ > 2))
   unsigned char c;
 #else
   #warning "GCC lass than 7.3 detected, upgrade gcc to get best perfromance"
@@ -952,7 +975,7 @@ void Int::ModMulK1(Int *a, Int *b) {
 void Int::ModMulK1(Int *a) {
 
 #ifndef WIN64
-#if (__GNUC__ > 7) || (__GNUC__ == 7 && (__GNUC_MINOR__ > 2))
+#if defined(__clang__) || (__GNUC__ > 7) || (__GNUC__ == 7 && (__GNUC_MINOR__ > 2))
   unsigned char c;
 #else
   #warning "GCC lass than 7.3 detected, upgrade gcc to get best perfromance"
@@ -1030,7 +1053,7 @@ void Int::ModMulK1(Int *a) {
 void Int::ModSquareK1(Int *a) {
 
 #ifndef WIN64
-#if (__GNUC__ > 7) || (__GNUC__ == 7 && (__GNUC_MINOR__ > 2))
+#if defined(__clang__) || (__GNUC__ > 7) || (__GNUC__ == 7 && (__GNUC_MINOR__ > 2))
   unsigned char c;
 #else
   #warning "GCC lass than 7.3 detected, upgrade gcc to get best perfromance"

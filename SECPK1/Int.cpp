@@ -19,7 +19,6 @@
 #include "IntGroup.h"
 #include <string.h>
 #include <math.h>
-#include <emmintrin.h>
 #include "../Timer.h"
 
 #define MAX(x,y) (((x)>(y))?(x):(y))
@@ -1642,17 +1641,23 @@ void Int::Check() {
   a.Rand(pSize);
   b.Rand(pSize-64);
   t0 = Timer::get_tick();
+#if defined(__x86_64__) || defined(_M_X64)
   uint64_t c0 = __rdtsc();
+#endif
   for (int i = 0; i < 400000; i++) {
     a.Add(&b);
     a.ModInv();
   }
+#if defined(__x86_64__) || defined(_M_X64)
   uint64_t c1 = __rdtsc();
+#endif
   t1 = Timer::get_tick();
 
   printf("ModInv() Results OK : ");
   Timer::printResult("Inv", 400000, 0, t1 - t0);
+#if defined(__x86_64__) || defined(_M_X64)
   printf("ModInv() cycles : %.2f\n",(double)(c1-c0)/400000.0);
+#endif
   double movInvCost = (t1-t0);
 
   // ModSqrt ------------------------------------------------------------------------------------

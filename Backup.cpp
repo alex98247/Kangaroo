@@ -588,7 +588,7 @@ void Kangaroo::WorkInfo(std::string &fName) {
   if(f1 == NULL)
     return;
 
-#ifndef WIN64
+#if defined(POSIX_FADV_RANDOM) && defined(POSIX_FADV_NOREUSE)
   int fd = fileno(f1);
   posix_fadvise(fd,0,0,POSIX_FADV_RANDOM|POSIX_FADV_NOREUSE);
 #endif
