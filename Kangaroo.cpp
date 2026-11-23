@@ -19,6 +19,7 @@
 #include <fstream>
 #include "SECPK1/IntGroup.h"
 #include "Timer.h"
+#include "Nikolaev.h"
 #include <string.h>
 #define _USE_MATH_DEFINES
 #include <math.h>
@@ -37,6 +38,11 @@ Kangaroo::Kangaroo(Secp256K1 *secp,int32_t initDPSize,bool useGpu,string &workFi
                    double maxStep,int wtimeout,int port,int ntimeout,string serverIp,string outputFile,bool splitWorkfile) {
 
   this->secp = secp;
+  this->nikolaevMode = false;
+  this->workFormatKnown = false;
+  this->nikolaevTau = 0.25;
+  this->nikolaevJumpDP = 0;
+  this->nikolaevMaxDP = UINT64_C(1)<<20;
   this->initDPSize = initDPSize;
   this->useGpu = useGpu;
   this->offsetCount = 0;
@@ -232,9 +238,15 @@ bool  Kangaroo::CheckKey(Int d1,Int d2,uint8_t type) {
   if(P.equals(keyToSearch)) {
     // Key solved    
 #ifdef USE_SYMMETRY
-    pk.ModAddK1order(&rangeWidthDiv2);
+    if(!nikolaevMode) pk.ModAddK1order(&rangeWidthDiv2);
 #endif
-    pk.ModAddK1order(&rangeStart);    
+    pk.ModAddK1order(&rangeStart);
+    if(nikolaevMode) {
+      Int half(rangeWidth);
+      half.AddOne(); half.ShiftR(1);
+      pk.ModAddK1order(&half);
+      if(pk.IsLower(&rangeStart) || pk.IsGreater(&rangeEnd)) return false;
+    }
     return Output(&pk,'N',type);
   }
 
@@ -242,9 +254,15 @@ bool  Kangaroo::CheckKey(Int d1,Int d2,uint8_t type) {
     // Key solved
     pk.ModNegK1order();
 #ifdef USE_SYMMETRY
-    pk.ModAddK1order(&rangeWidthDiv2);
+    if(!nikolaevMode) pk.ModAddK1order(&rangeWidthDiv2);
 #endif
     pk.ModAddK1order(&rangeStart);
+    if(nikolaevMode) {
+      Int half(rangeWidth);
+      half.AddOne(); half.ShiftR(1);
+      pk.ModAddK1order(&half);
+      if(pk.IsLower(&rangeStart) || pk.IsGreater(&rangeEnd)) return false;
+    }
     return Output(&pk,'S',type);
   }
 
@@ -919,24 +937,39 @@ void Kangaroo::InitSearchKey() {
 
   Int SP;
   SP.Set(&rangeStart);
+  if(nikolaevMode) {
+    Int half(rangeWidth);
+    half.AddOne(); half.ShiftR(1);
+    SP.Add(&half);
+  }
 #ifdef USE_SYMMETRY
-  SP.ModAddK1order(&rangeWidthDiv2);
+  if(!nikolaevMode) SP.ModAddK1order(&rangeWidthDiv2);
 #endif
   if(!SP.IsZero()) {
     Point RS = secp->ComputePublicKey(&SP);
     RS.y.ModNeg();
-    keyToSearch = secp->AddDirect(keysToSearch[keyIdx],RS);
+    if(nikolaevMode) keyToSearch = NikolaevAdd(secp,keysToSearch[keyIdx],RS);
+    else keyToSearch = secp->AddDirect(keysToSearch[keyIdx],RS);
   } else {
     keyToSearch = keysToSearch[keyIdx];
   }
   keyToSearchNeg = keyToSearch;
-  keyToSearchNeg.y.ModNeg();
+  if(!keyToSearchNeg.isZero()) keyToSearchNeg.y.ModNeg();
 
 }
 
 // ----------------------------------------------------------------------------
 
 void Kangaroo::Run(int nbThread,std::vector<int> gpuId,std::vector<int> gridSize) {
+
+  if(nikolaevMode) {
+    for(int value:gridSize) if(value!=0) {
+      ::fprintf(stderr,"Nikolaev CPU DP walks do not use -g CUDA grids.\n");
+      ::exit(EXIT_FAILURE);
+    }
+    RunNikolaev(nbThread,gpuId);
+    return;
+  }
 
   double t0 = Timer::get_tick();
 
@@ -1112,4 +1145,3 @@ void Kangaroo::Run(int nbThread,std::vector<int> gpuId,std::vector<int> gridSize
   ::printf("\nDone: Total time %s \n" , GetTimeStr(t1-t0+offsetTime).c_str());
 
 }
-

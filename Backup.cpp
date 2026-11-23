@@ -23,6 +23,7 @@
 #define _USE_MATH_DEFINES
 #include <math.h>
 #include <algorithm>
+#include <cmath>
 #ifndef WIN64
 #include <pthread.h>
 #include <sys/stat.h>
@@ -100,7 +101,7 @@ int Kangaroo::IsDir(string dirName) {
 
 }
 
-FILE *Kangaroo::ReadHeader(std::string fileName, uint32_t *version, int type) {
+FILE *Kangaroo::ReadHeader(std::string fileName, uint32_t *version, int type,bool allowNikolaev) {
 
   FILE *f = fopen(fileName.c_str(),"rb");
   if(f == NULL) {
@@ -123,7 +124,46 @@ FILE *Kangaroo::ReadHeader(std::string fileName, uint32_t *version, int type) {
     return NULL;
   }
 
-  ::fread(&versionF,sizeof(uint32_t),1,f);
+  if(::fread(&versionF,sizeof(uint32_t),1,f) != 1) {
+    ::fprintf(stderr,"ReadHeader: Truncated version in %s\n",fileName.c_str());
+    fclose(f);
+    return NULL;
+  }
+  bool fileNikolaev = head == HEADN;
+  double fileTau = 0.25;
+  uint32_t fileJumpDP = 0;
+  uint64_t fileMaxDP = 0;
+  if(fileNikolaev) {
+    if(!allowNikolaev) {
+      ::fprintf(stderr,"This operation does not support Nikolaev DP walk checkpoints.\n");
+      fclose(f); return NULL;
+    }
+    if(type != HEADW || versionF != 2 || fread(&fileTau,sizeof(fileTau),1,f) != 1 ||
+       fread(&fileJumpDP,sizeof(fileJumpDP),1,f) != 1 || fileJumpDP>59 ||
+       fread(&fileMaxDP,sizeof(fileMaxDP),1,f) != 1 || fileMaxDP<16 || fileMaxDP>(UINT64_C(1)<<30) ||
+       !std::isfinite(fileTau) || fileTau < 1.0/4294967296.0 || fileTau > 2 ||
+       std::llround(fileTau*4294967296.0)/4294967296.0 != fileTau) {
+      ::fprintf(stderr,"ReadHeader: Invalid or unsupported Nikolaev checkpoint %s\n",fileName.c_str());
+      fclose(f);
+      return NULL;
+    }
+    head = HEADW;
+  }
+  if(head == (uint32_t)type) {
+    if(workFormatKnown && (nikolaevMode != fileNikolaev ||
+       (fileNikolaev && nikolaevTau != fileTau))) {
+      ::fprintf(stderr,"ReadHeader: Algorithm or tau mismatch; classic and Nikolaev checkpoints cannot be mixed.\n");
+      fclose(f);
+      return NULL;
+    }
+    nikolaevMode = fileNikolaev;
+    workFormatKnown = true;
+    if(fileNikolaev) {
+      nikolaevTau = fileTau;
+      nikolaevJumpDP = fileJumpDP;
+      nikolaevMaxDP = fileMaxDP;
+    }
+  }
   if(version) *version = versionF;
 
   if(head!=type) {
@@ -154,7 +194,7 @@ bool Kangaroo::LoadWork(string &fileName) {
 
   if(!clientMode) {
 
-    fRead = ReadHeader(fileName,NULL,HEADW);
+    fRead = ReadHeader(fileName,NULL,HEADW,true);
     if(fRead == NULL)
       return false;
 
@@ -171,6 +211,11 @@ bool Kangaroo::LoadWork(string &fileName) {
     ::fread(&key.y.bits64,32,1,fRead); key.y.bits64[4] = 0;
     ::fread(&offsetCount,sizeof(uint64_t),1,fRead);
     ::fread(&offsetTime,sizeof(double),1,fRead);
+    if(nikolaevMode && (feof(fRead) || ferror(fRead) || dp>59 ||
+       !std::isfinite(offsetTime) || offsetTime<0)) {
+      ::fprintf(stderr,"LoadWork: Invalid or truncated Nikolaev parameters\n");
+      fclose(fRead); fRead=NULL; return false;
+    }
 
     key.z.SetInt32(1);
     if(!secp->EC(key)) {
@@ -185,7 +230,10 @@ bool Kangaroo::LoadWork(string &fileName) {
     ::printf("Keys :%d\n",(int)keysToSearch.size());
 
     // Read hashTable
-    hashTable.LoadTable(fRead);
+    if(nikolaevMode) {
+      dpSize=dp;
+      if(!LoadNikolaevTable(fRead,dp)) { fclose(fRead); fRead=NULL; return false; }
+    } else hashTable.LoadTable(fRead);
 
   } else {
 
@@ -197,7 +245,11 @@ bool Kangaroo::LoadWork(string &fileName) {
   }
 
   // Read number of walk
-  fread(&nbLoadedWalk,sizeof(uint64_t),1,fRead);
+  size_t readWalks=fread(&nbLoadedWalk,sizeof(uint64_t),1,fRead);
+  if(nikolaevMode && (readWalks!=1 || nbLoadedWalk<=0 || nbLoadedWalk>1024*4096)) {
+    ::fprintf(stderr,"LoadWork: Invalid or truncated Nikolaev walk count\n");
+    fclose(fRead); fRead=NULL; return false;
+  }
 
   double t1 = Timer::get_tick();
 
@@ -370,12 +422,21 @@ bool Kangaroo::SaveHeader(string fileName,FILE* f,int type,uint64_t totalCount,d
   // Header
   uint32_t head = type;
   uint32_t version = 0;
+  if(nikolaevMode && type == HEADW) {
+    head = HEADN;
+    version = 2;
+  }
   if(::fwrite(&head,sizeof(uint32_t),1,f) != 1) {
     ::printf("SaveHeader: Cannot write to %s\n",fileName.c_str());
     ::printf("%s\n",::strerror(errno));
     return false;
   }
   ::fwrite(&version,sizeof(uint32_t),1,f);
+  if(head == HEADN) {
+    ::fwrite(&nikolaevTau,sizeof(nikolaevTau),1,f);
+    ::fwrite(&nikolaevJumpDP,sizeof(nikolaevJumpDP),1,f);
+    ::fwrite(&nikolaevMaxDP,sizeof(nikolaevMaxDP),1,f);
+  }
 
   if(type==HEADW) {
 
@@ -584,7 +645,7 @@ void Kangaroo::WorkInfo(std::string &fName) {
   ::printf("Loading: %s\n",fileName.c_str());
 
   uint32_t version;
-  FILE *f1 = ReadHeader(fileName,&version,HEADW);
+  FILE *f1 = ReadHeader(fileName,&version,HEADW,true);
   if(f1 == NULL)
     return;
 
@@ -628,6 +689,10 @@ void Kangaroo::WorkInfo(std::string &fName) {
   }
 
   ::printf("Version   : %d\n",version);
+  if(nikolaevMode) {
+    ::printf("Algorithm : Nikolaev / Gaudry-Schost DP walks, tau=%.10g\n",nikolaevTau);
+    ::printf("DP limit  : %llu\n",(unsigned long long)nikolaevMaxDP);
+  }
   ::printf("DP bits   : %d\n",dp1);
   ::printf("Start     : %s\n",RS1.GetBase16().c_str());
   ::printf("Stop      : %s\n",RE1.GetBase16().c_str());

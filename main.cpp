@@ -61,6 +61,9 @@ void printUsage() {
   printf(" -o fileName: output result to fileName\n");
   printf(" -l: List cuda enabled devices\n");
   printf(" -check: Check GPU kernel vs CPU\n");
+  printf(" -nikolaev: Experimental Nikolaev / Gaudry-Schost CPU DP walks\n");
+  printf(" -tau value: Nikolaev wild interval factor, 2^-32 <= tau <= 2 (default 0.25)\n");
+  printf(" -dpmax count: Nikolaev stored DP limit (default 1048576); raises DP bits at the limit\n");
   printf(" inFile: intput configuration file\n");
   exit(0);
 
@@ -163,6 +166,10 @@ static bool serverMode = false;
 static string serverIP = "";
 static string outputFile = "";
 static bool splitWorkFile = false;
+static bool nikolaevMode = false;
+static bool tauSpecified = false;
+static double nikolaevTau = 0.25;
+static int nikolaevMaxDP = 0;
 
 int main(int argc, char* argv[]) {
 
@@ -204,6 +211,13 @@ int main(int argc, char* argv[]) {
     } else if(strcmp(argv[a],"-d") == 0) {
       CHECKARG("-d",1);
       dp = getInt("dpSize",argv[a]);
+      a++;
+    } else if(strcmp(argv[a],"-dpmax") == 0) {
+      CHECKARG("-dpmax",1);
+      nikolaevMaxDP = getInt("dpmax",argv[a]);
+      if(nikolaevMaxDP<16 || nikolaevMaxDP>1073741824) {
+        fprintf(stderr,"-dpmax must be between 16 and 1073741824.\n"); return EXIT_FAILURE;
+      }
       a++;
     } else if (strcmp(argv[a], "-h") == 0) {
       printUsage();
@@ -307,6 +321,14 @@ int main(int argc, char* argv[]) {
       a++;
     } else if(strcmp(argv[a],"-v") == 0) {
       ::exit(0);
+    } else if(strcmp(argv[a],"-nikolaev") == 0) {
+      nikolaevMode = true;
+      a++;
+    } else if(strcmp(argv[a],"-tau") == 0) {
+      CHECKARG("-tau",1);
+      nikolaevTau = getDouble("tau",argv[a]);
+      tauSpecified = true;
+      a++;
     } else if(strcmp(argv[a],"-check") == 0) {
       checkFlag = true;
       a++;
@@ -318,6 +340,11 @@ int main(int argc, char* argv[]) {
       exit(-1);
     }
 
+  }
+
+  if(tauSpecified && !nikolaevMode) {
+    ::fprintf(stderr,"-tau requires -nikolaev.\n");
+    return EXIT_FAILURE;
   }
 
 #ifndef WITHGPU
@@ -346,8 +373,10 @@ int main(int argc, char* argv[]) {
 
   Kangaroo *v = new Kangaroo(secp,dp,gpuEnable,workFile,iWorkFile,savePeriod,saveKangaroo,saveKangarooByServer,
                              maxStep,wtimeout,port,ntimeout,serverIP,outputFile,splitWorkFile);
+  if(nikolaevMode) v->EnableNikolaev(nikolaevTau);
   if(checkFlag) {
-    v->Check(gpuId,gridSize);  
+    if(nikolaevMode) v->CheckNikolaev(gpuId);
+    else v->Check(gpuId,gridSize);
     exit(0);
   } else {
     if(checkWorkFile.length() > 0) {
@@ -374,6 +403,7 @@ int main(int argc, char* argv[]) {
         exit(-1);
       }
     }
+    if(nikolaevMaxDP) v->SetNikolaevMaxDP((uint64_t)nikolaevMaxDP);
     if(serverMode)
       v->RunServer();
     else

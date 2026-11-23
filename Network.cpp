@@ -692,6 +692,11 @@ void Kangaroo::AcceptConnections(SOCKET server_soc) {
 // Starts the server
 void Kangaroo::RunServer() {
 
+  if(nikolaevMode) {
+    ::fprintf(stderr,"Nikolaev DP walks support local CPU workers only.\n");
+    ::exit(EXIT_FAILURE);
+  }
+
   if(signal(SIGINT,sig_handler) == SIG_ERR)
     ::printf("\nWarning:can't install singal handler\n");
 

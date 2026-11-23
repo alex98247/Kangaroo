@@ -137,6 +137,15 @@ typedef struct {
 // Number of Hash entry per partition
 #define H_PER_PART (HASH_SIZE / MERGE_PART)
 
+// Nikolaev DP walks have their own checkpoint format and metadata.
+#ifdef WIDE_DIST
+#define HEADN 0xFA6A8021
+#else
+#define HEADN 0xFA6A8020
+#endif
+
+class NikolaevWalk;
+
 class Kangaroo {
 
 public:
@@ -146,6 +155,9 @@ public:
            std::string serverIp,std::string outputFile,bool splitWorkfile);
   void Run(int nbThread,std::vector<int> gpuId,std::vector<int> gridSize);
   void RunServer();
+  void EnableNikolaev(double tau);
+  void SetNikolaevMaxDP(uint64_t maximum);
+  void CheckNikolaev(std::vector<int> gpuId);
   bool ParseConfigFile(std::string &fileName);
   bool LoadWork(std::string &fileName);
   void Check(std::vector<int> gpuId,std::vector<int> gridSize);
@@ -174,6 +186,16 @@ public:
 
 private:
 
+  void RunNikolaev(int nbThread,std::vector<int> gpuId);
+  bool SaveNikolaev(uint64_t totalCount,double totalTime,const std::vector<NikolaevWalk*> &walks);
+  bool LoadNikolaevTable(FILE *file,unsigned bits);
+  void CheckNikolaevWorkFile(std::string &fileName);
+  bool nikolaevMode;
+  bool workFormatKnown;
+  double nikolaevTau;
+  uint32_t nikolaevJumpDP;
+  uint64_t nikolaevMaxDP;
+
   bool IsDP(uint64_t x);
   void SetDP(int size);
   void CreateHerd(int nbKangaroo,Int *px, Int *py, Int *d, int firstType,bool lock=true);
@@ -196,7 +218,7 @@ private:
   void FetchWalks(uint64_t nbWalk,Int *x,Int *y,Int *d);
   void FetchWalks(uint64_t nbWalk,std::vector<dist_t>& kangs,Int* x,Int* y,Int* d);
   void FectchKangaroos(TH_PARAM *threads);
-  FILE *ReadHeader(std::string fileName,uint32_t *version,int type);
+  FILE *ReadHeader(std::string fileName,uint32_t *version,int type,bool allowNikolaev=false);
   bool  SaveHeader(std::string fileName,FILE* f,int type,uint64_t totalCount,double totalTime);
   int FSeek(FILE *stream,uint64_t pos);
   uint64_t FTell(FILE *stream);

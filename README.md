@@ -383,6 +383,101 @@ The distance-format changes are based on
 ARM64 builds, additional partition-copy and protocol checks, GPU layout fixes,
 and executable regression tests in this tree.
 
+## Nikolaev / Gaudry–Schost DP walks
+
+`-nikolaev` starts short tame and wild walks in the sets from
+[M. V. Nikolaev's 2015 paper](https://www.mathnet.ru/eng/pdm508).
+The interval is centered, tame starts use `[0,N/2]`, and wild offsets use
+`[-tau*N/4,tau*N/4]`. Odd widths are rounded up to an even model N.
+Every candidate key is verified against the original public key and interval.
+
+Both herds use the same point-dependent jump table on equivalence classes
+`{P,-P}`. An even-y representative and signed coefficients track negations.
+Intersecting walks coalesce and can be recognized at a later distinguished
+point (DP); intermediate points are not inserted into the table. Ordinary steps
+use batched point additions with one field inversion per batch. Scalar
+multiplications are needed only for new starts. Two-cycles have a deterministic
+escape; a 32-point history provides exits from longer cycles via their minimum
+representative. A walk exceeding `20 * 2^d` steps is restarted.
+
+`-d` sets the initial DP threshold (0–59 bits); the default accounts for the
+model count, worker batches and storage budget. The DP predicate hashes the
+stored x coordinate, independently of the jump selector. For `in70.txt`, four CPU
+threads and the default budget, the initial threshold is 15 bits: approximately
+one DP per 32768 steps.
+
+`-dpmax` limits the number of stored DP (default **1048576**). At the limit the
+threshold increases by one bit and the table keeps the corresponding nested
+subset, freeing discarded records and spare bucket storage. The jump function
+stays fixed, preserving the routes to retained traps. Thus table memory is
+bounded by the point budget, rather than the total duration of the search.
+This is a record limit, not a byte limit for the entire process: the table,
+allocator, fixed walker histories and curve tables also consume memory. A wide
+build uses 48 bytes per DP plus bucket pointers and allocator overhead.
+
+Smaller budgets increase the wait for a DP. Repeated threshold increases also
+lengthen walks and their excursions outside the starting sets. These costs and
+cycle handling can change the practical search constant. The paper's uniform
+sampling estimate is a heuristic here; its theoretical speedup over classic
+kangaroo is not guaranteed by this implementation. `-tau` defaults to `0.25`,
+accepts `[2^-32,2]`, and is quantized to multiples of `2^-32`.
+
+```sh
+make -j4 wide=1 all test
+./kangaroo -nikolaev -check
+
+# Known private key: 0xBEEF.
+./kangaroo -nikolaev -tau 0.25 -t 4 -o result16-nikolaev.txt examples/nikolaev16.txt
+
+# Full run, without a trial operation limit.
+./kangaroo -nikolaev -tau 0.25 -t 4 -o result70-nikolaev.txt -w nik70.work -wi 60 in70.txt
+
+# Resume; mode, tau, DP thresholds and storage budget come from the checkpoint.
+./kangaroo -t 4 -i nik70.work -w nik70.work -wi 60 -o result70-nikolaev.txt
+```
+
+Progress uses the classic layout and refreshes every two seconds. `MK/s` counts
+millions of walk additions per second, including cycle escape additions, over
+the last eight updates. `Count 2^...` and elapsed time include the checkpoint.
+`Dead` counts cycle escapes, exhausted walks and duplicate traps in the current
+run. The memory field describes the DP table, as in classic mode. `Avg ~...` is
+the uniform-sample model divided by the recent rate, not a countdown or measured
+walk constant. Optional `-m` limits total additions, including restored count,
+to its value times the model estimate; a worker batch may cross that limit.
+
+Version 2 Nikolaev checkpoints store the sparse table, active positions, signed
+coefficients, random generators, cycle histories, count and elapsed time.
+Positions are always saved, so `-ws` is unnecessary. Ctrl+C saves completed
+batches when `-w` is supplied. `-winfo` recognizes the format; `-wcheck` verifies
+DP coefficients, active positions and history. A resume may change the CPU
+thread count or override the storage budget with `-dpmax`.
+
+This implementation supports **local CPU workers** on ARM64 and x86-64. A CUDA
+DP walk kernel, network operation, merging and `-wsplit` are not implemented
+for this mode. Classic CPU/CUDA kangaroo remains available. Nikolaev and classic
+checkpoints use different formats and cannot be mixed.
+
+`make test` covers the domains and signs, batch arithmetic exceptional cases,
+point/coefficient invariants, coalescence across herds and cycle histories,
+cycle escape, exact continuation after saving, truncated states and nested DP
+predicates. It also retains CPU tests of the CUDA scalar arithmetic formulas.
+
+## Inspecting scored DP databases
+
+The `75_scored_16_tame_db.bin` and matching `*_fingerprints.bin` files from
+[kangaroo-wild](https://github.com/mangusss/kangaroo-wild_arulbero) use a separate
+format. They cannot be opened as Kangaroo `.work` files with `-winfo` or `-i`.
+For the layout with 8-byte compressed distances and 4-byte fingerprints, use:
+
+```sh
+python3 tools/scored_dp_info.py dp/75_scored_16_tame_db.bin --limit 10
+```
+
+The reader checks record counts and shows stored distances and fingerprints.
+Use `--offset` to inspect later records. It reads only the displayed records;
+it does not validate curve points or import the database into Kangaroo.
+Decoding the compressed distances requires the matching training parameters.
+
 ## Linux
 
 For a CPU build on x86-64 or ARM64, install `make` and a C++ compiler (GCC >= 7 or

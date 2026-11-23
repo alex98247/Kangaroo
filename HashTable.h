@@ -101,12 +101,19 @@ class HashTable {
 
 public:
 
+  struct MemoryUsage {
+    uint64_t usedBytes;
+    uint64_t totalBytes;
+    std::string ToString() const;
+  };
+
   HashTable();
   int Add(Int *x,Int *d,uint32_t type);
   int Add(uint64_t h,int128_t *x,dist_t *d);
   int Add(uint64_t h,ENTRY *e);
   uint64_t GetNbItem();
   void Reset();
+  MemoryUsage GetMemoryUsage() const;
   std::string GetSizeInfo();
   void PrintInfo();
   void SaveTable(FILE *f);

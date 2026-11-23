@@ -190,6 +190,8 @@ copy "$(CudaToolkitBinDir)\cudart*.dll" "$(OutDir)"</Command>
     <ClCompile Include="..\Timer.cpp" />
     <ClCompile Include="..\HashTable.cpp" />
     <ClCompile Include="..\Kangaroo.cpp" />
+    <ClCompile Include="..\Nikolaev.cpp" />
+    <ClCompile Include="..\NikolaevWalk.cpp" />
     <Text Include="in.txt" />
   </ItemGroup>
   <ItemGroup>

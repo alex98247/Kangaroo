@@ -29,6 +29,7 @@
 
 #include "GPUMath.h"
 #include "GPUCompute.h"
+#include "GPUNikolaev.cuh"
 
 // ---------------------------------------------------------------------------------------
 

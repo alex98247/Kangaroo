@@ -310,11 +310,13 @@ int HashTable::Add(uint64_t h,ENTRY* e) {
 
       if(sameDist(&e->d,&GET(h,mi)->d)) {
         // Same point added 2 times or collision in same herd !
+        free(e);
         return ADD_DUPLICATE;
       }
 
       // Collision
       CalcDistAndType(GET(h,mi)->d , &kDist, &kType);
+      free(e);
       return ADD_COLLISION;
 
     } else {
@@ -344,21 +346,31 @@ int HashTable::compare(int128_t *i1,int128_t *i2) {
 
 }
 
-std::string HashTable::GetSizeInfo() {
+HashTable::MemoryUsage HashTable::GetMemoryUsage() const {
 
-  char *unit;
-  uint64_t totalByte = sizeof(E);
-  uint64_t usedByte = HASH_SIZE*2*sizeof(uint32_t);
+  MemoryUsage usage = {HASH_SIZE*2*sizeof(uint32_t),sizeof(E)};
 
   for (int h = 0; h < HASH_SIZE; h++) {
-    totalByte += sizeof(ENTRY *) * E[h].maxItem;
-    totalByte += sizeof(ENTRY) * E[h].nbItem;
-    usedByte += sizeof(ENTRY) * E[h].nbItem;
+    usage.totalBytes += sizeof(ENTRY *) * E[h].maxItem;
+    usage.totalBytes += sizeof(ENTRY) * E[h].nbItem;
+    usage.usedBytes += sizeof(ENTRY) * E[h].nbItem;
   }
 
-  unit = "MB";
-  double totalMB = (double)totalByte / (1024.0*1024.0);
-  double usedMB = (double)usedByte / (1024.0*1024.0);
+  return usage;
+
+}
+
+std::string HashTable::GetSizeInfo() {
+
+  return GetMemoryUsage().ToString();
+
+}
+
+std::string HashTable::MemoryUsage::ToString() const {
+
+  const char *unit = "MB";
+  double totalMB = (double)totalBytes / (1024.0*1024.0);
+  double usedMB = (double)usedBytes / (1024.0*1024.0);
   if(totalMB > 1024) {
     totalMB /= 1024;
     usedMB /= 1024;

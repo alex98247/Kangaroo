@@ -16,6 +16,7 @@
 */
 
 #include "Kangaroo.h"
+#include "NikolaevWalk.h"
 #include <fstream>
 #include "SECPK1/IntGroup.h"
 #include "Timer.h"
@@ -68,7 +69,7 @@ uint32_t Kangaroo::CheckHash(uint32_t h,uint32_t nbItem,HashTable* hT,FILE* f) {
 
   }
 
-  vector<Point> P = secp->ComputePublicKeys(dists);
+  vector<Point> P = nikolaevMode ? NikolaevPublicKeys(secp,dists) : secp->ComputePublicKeys(dists);
   vector<Point> Sp;
 
   for(uint32_t i = 0; i < nbItem; i++) {
@@ -81,7 +82,11 @@ uint32_t Kangaroo::CheckHash(uint32_t h,uint32_t nbItem,HashTable* hT,FILE* f) {
 
   }
 
-  vector<Point> S = secp->AddDirect(Sp,P);
+  vector<Point> S;
+  if(nikolaevMode) {
+    S=P;
+    NikolaevWalk::BatchAdd(secp,S,Sp);
+  } else S=secp->AddDirect(Sp,P);
 
   for(uint32_t i = 0; i < nbItem; i++) {
 
@@ -305,9 +310,14 @@ void Kangaroo::CheckWorkFile(int nbCore,std::string& fileName) {
   t0 = Timer::get_tick();
 
   // ---------------------------------------------------
-  FILE* f1 = ReadHeader(fileName,&v1,HEADW);
+  FILE* f1 = ReadHeader(fileName,&v1,HEADW,true);
   if(f1 == NULL)
+    exit(EXIT_FAILURE);
+  if(nikolaevMode) {
+    fclose(f1);
+    CheckNikolaevWorkFile(fileName);
     return;
+  }
 
   uint32_t dp1;
   Point k1;
