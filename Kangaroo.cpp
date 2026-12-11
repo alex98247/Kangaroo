@@ -964,7 +964,7 @@ void Kangaroo::Run(int nbThread,std::vector<int> gpuId,std::vector<int> gridSize
 
   if(nikolaevMode) {
     for(int value:gridSize) if(value!=0) {
-      ::fprintf(stderr,"Nikolaev CPU DP walks do not use -g CUDA grids.\n");
+      ::fprintf(stderr,"Nikolaev CUDA walks use 4096 lanes per GPU; custom -g grids are not supported.\n");
       ::exit(EXIT_FAILURE);
     }
     RunNikolaev(nbThread,gpuId);

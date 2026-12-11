@@ -4,8 +4,17 @@
 #include <cstring>
 #include <locale>
 #include <sstream>
+#include <chrono>
 
 const unsigned NikolaevWalk::HISTORY;
+
+bool NikolaevWildCollision(Secp256K1 *secp,Point target,Int first,Int second,Int &candidate) {
+  if(first.IsEqual(&second)) return false;
+  Int inverseTwo(secp->order); inverseTwo.AddOne(); inverseTwo.ShiftR(1);
+  candidate=first; candidate.ModAddK1order(&second); candidate.ModNegK1order();
+  candidate.ModMulK1order(&inverseTwo);
+  return secp->ComputePublicKey(&candidate).equals(target);
+}
 
 uint64_t NikolaevMix(uint64_t value) {
   value^=value>>30; value*=UINT64_C(0xbf58476d1ce4e5b9);
@@ -24,6 +33,7 @@ unsigned NikolaevWalkConfig::Index(const Point &point) {
 
 NikolaevWalkConfig::NikolaevWalkConfig(Secp256K1 *curve,const NikolaevDomain &sets,Point key,unsigned bits)
   : secp(curve),domain(sets),target(key),jumpBits(bits) {
+  tameMinimum.SetInt32(0); profileSeeds=false;
   if(bits>59) throw std::invalid_argument("Nikolaev DP bits must be between 0 and 59");
   // A short walk wanders about radius/32 before reaching a DP. The jump
   // table remains fixed when the storage threshold is raised later.
@@ -56,7 +66,7 @@ NikolaevWalk::State::State() : sign(0),type(0),age(0),restart(true),historySize(
 }
 
 NikolaevWalk::NikolaevWalk(const NikolaevWalkConfig &settings,uint64_t seed,unsigned lanes)
-  : config(settings),states(lanes),operations(0),dead(0),seeds(0),escapes(0),random(seed) {
+  : config(settings),states(lanes),operations(0),dead(0),seeds(0),escapes(0),seedSeconds(0),random(seed) {
   if(lanes==0 || lanes>4096) throw std::invalid_argument("Invalid Nikolaev walk batch size");
   for(unsigned i=0;i<lanes;i++) {
     states[i].type=i&1; states[i].sign=(i&1)?1:0;
@@ -69,7 +79,7 @@ NikolaevWalk::NikolaevWalk(const NikolaevWalkConfig &settings,uint64_t seed,unsi
 void NikolaevWalk::Canonical(State &state) {
   if(!state.point.isZero() && (state.point.y.bits64[0]&1)) {
     state.point.y.ModNeg();
-    state.distance.ModNegK1order();
+    if(!state.distance.IsZero()) state.distance.ModNegK1order();
     state.sign=-state.sign;
   }
 }
@@ -99,12 +109,13 @@ void NikolaevWalk::BatchAdd(Secp256K1 *secp,std::vector<Point> &a,const std::vec
 
 int NikolaevWalk::Repeated(const State &state) {
   for(unsigned i=0;i<state.historySize;i++)
-    if(state.history[i].point.x.bits64[0]==state.point.x.bits64[0] &&
+    if(state.historyLow[i]==state.point.x.bits64[0] &&
        state.history[i].point.x.bits64[1]==state.point.x.bits64[1]) return (int)i;
   return -1;
 }
 
 void NikolaevWalk::Remember(State &state) {
+  state.historyLow[state.historyNext]=state.point.x.bits64[0];
   HistoryPoint &item=state.history[state.historyNext];
   item.point=state.point; item.distance=state.distance; item.sign=state.sign;
   state.historyNext=(state.historyNext+1)%HISTORY;
@@ -133,7 +144,7 @@ bool NikolaevWalk::EscapeCycle(State &state,unsigned repeated) {
     Int coefficient(base.distance); coefficient.ModAddK1order((Int*)&config.distance[jump]);
     int32_t sign=base.sign;
     if(!point.isZero() && (point.y.bits64[0]&1)) {
-      point.y.ModNeg(); coefficient.ModNegK1order(); sign=-sign;
+      point.y.ModNeg(); if(!coefficient.IsZero()) coefficient.ModNegK1order(); sign=-sign;
     }
     operations++;
     bool inside=false;
@@ -143,6 +154,7 @@ bool NikolaevWalk::EscapeCycle(State &state,unsigned repeated) {
     }
     if(inside) continue;
     state.point=point; state.distance=coefficient; state.sign=sign;
+    state.historyLow[0]=base.point.x.bits64[0];
     state.history[0]=base; state.historySize=1; state.historyNext=1;
     Remember(state); escapes++;
     return true;
@@ -150,12 +162,22 @@ bool NikolaevWalk::EscapeCycle(State &state,unsigned repeated) {
   return false;
 }
 
+Int NikolaevWalk::SampleStart(uint32_t type) {
+  Int minimum(config.tameMinimum);
+  if(type || minimum.IsZero()) return config.domain.Sample(type!=0,random,config.secp->order);
+  Int width(config.domain.half); width.Sub(&minimum);
+  Int distance=NikolaevDomain::Uniform(width,random); distance.Add(&minimum);
+  return distance;
+}
+
 void NikolaevWalk::Seed() {
+  std::chrono::steady_clock::time_point seedStart;
+  if(config.profileSeeds) seedStart=std::chrono::steady_clock::now();
   indices.clear();
   std::vector<Int> scalars;
   for(unsigned i=0;i<states.size();i++) if(states[i].restart) {
     State &state=states[i];
-    state.distance=config.domain.Sample(state.type!=0,random,config.secp->order);
+    state.distance=SampleStart(state.type);
     state.sign=state.type?1:0;
     state.age=0; state.restart=false; state.historySize=state.historyNext=0;
     Int scalar(state.distance);
@@ -180,12 +202,14 @@ void NikolaevWalk::Seed() {
     if(state.type && state.point.isZero()) Emit(state);
   }
   seeds+=indices.size();
+  if(config.profileSeeds)
+    seedSeconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-seedStart).count();
 }
 
 void NikolaevWalk::Emit(const State &state) {
   NikolaevTrap trap;
   trap.point=state.point; trap.distance=state.distance; trap.type=state.type;
-  if(state.sign<0) trap.distance.ModNegK1order();
+  if(state.sign<0 && !trap.distance.IsZero()) trap.distance.ModNegK1order();
   traps.push_back(trap);
 }
 
@@ -295,6 +319,8 @@ bool NikolaevWalk::Load(FILE *file) {
       else item.point.z.SetInt32(1);
     }
   }
+  for(State &state:states) for(unsigned i=0;i<HISTORY;i++)
+    state.historyLow[i]=state.history[i].point.x.bits64[0];
   return Validate(true);
 }
 
@@ -307,6 +333,7 @@ bool NikolaevWalk::Validate(bool includeHistory) const {
       if(coefficient.IsGreaterOrEqual(&config.secp->order) ||
          (state.type==0 ? sign!=0 : (sign!=1 && sign!=-1))) return false;
       Point expected=config.secp->ComputePublicKey(&coefficient);
+      if(expected.isZero()) expected.Clear();
       if(state.type) {
         Point extra=config.target;
         if(sign<0 && !extra.isZero()) extra.y.ModNeg();

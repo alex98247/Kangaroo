@@ -34,6 +34,7 @@ TESTBIN = $(OBJDIR)/int_arithmetic_test
 DISTTESTBIN = $(OBJDIR)/distance_test
 GPUTESTBIN = $(OBJDIR)/gpu_layout_test
 NIKTESTBIN = $(OBJDIR)/nikolaev_test
+WILDBENCHBIN = $(OBJDIR)/wild_benchmark
 DISTTESTOBJ = $(filter $(OBJDIR)/SECPK1/%.o $(OBJDIR)/Timer.o $(OBJDIR)/HashTable.o,$(OBJET))
 
 ifeq ($(wide),1)
@@ -59,7 +60,7 @@ OBJET     += $(OBJDIR)/GPU/GPUEngine.o
 BUILD_CPPFLAGS += -DWITHGPU -I$(CUDA)/include
 LFLAGS    += -L$(CUDA)/lib64 -lcudart
 
-$(OBJDIR)/GPU/GPUEngine.o: GPU/GPUEngine.cu GPU/GPUEngine.h GPU/GPUMath.h GPU/GPUDistance.h GPU/GPUCompute.h GPU/GPUNikolaev.h GPU/GPUNikolaev.cuh GPU/GPUNikolaevMath.h SECPK1/Int.h Constants.h
+$(OBJDIR)/GPU/GPUEngine.o: GPU/GPUEngine.cu GPU/GPUEngine.h GPU/GPUMath.h GPU/GPUDistance.h GPU/GPUCompute.h GPU/GPUNikolaev.h GPU/GPUNikolaev.cuh GPU/GPUNikolaevMath.h GPU/GPUNikolaevWalkMath.h GPU/GPUNikolaevState.h NikolaevWalk.h Nikolaev.h SECPK1/Int.h Constants.h
 	@mkdir -p $(dir $@)
 	$(NVCC) $(CPPFLAGS) $(BUILD_CPPFLAGS) $(NVCCFLAGS) -std=c++11 -maxrregcount=0 --ptxas-options=-v --compile --compiler-options -fPIC -ccbin $(CXXCUDA) -m64 -I$(CUDA)/include -gencode=arch=compute_$(ccap),code=sm_$(ccap) -o $@ -c $<
 endif
@@ -99,8 +100,14 @@ test: $(TESTBIN) $(DISTTESTBIN) $(GPUTESTBIN) $(NIKTESTBIN)
 	./$(GPUTESTBIN)
 	./$(NIKTESTBIN)
 
+$(WILDBENCHBIN): experiments/research/wild_benchmark.cpp $(DISTTESTOBJ) $(OBJDIR)/NikolaevWalk.o
+	$(CXX) $(CPPFLAGS) $(BUILD_CPPFLAGS) $(CXXFLAGS) $(ARCHFLAGS) -MMD -MP -MF $@.d $(LDFLAGS) -o $@ $< $(DISTTESTOBJ) $(OBJDIR)/NikolaevWalk.o $(LFLAGS) $(LDLIBS)
+
+.PHONY: wild-benchmark
+wild-benchmark: $(WILDBENCHBIN)
+
 clean:
 	@echo Cleaning $(OBJDIR)...
-	@rm -f $(OBJET) $(OBJET:.o=.d) $(TESTBIN) $(TESTBIN).d $(DISTTESTBIN) $(DISTTESTBIN).d $(GPUTESTBIN) $(GPUTESTBIN).d $(NIKTESTBIN) $(NIKTESTBIN).d
+	@rm -f $(OBJET) $(OBJET:.o=.d) $(TESTBIN) $(TESTBIN).d $(DISTTESTBIN) $(DISTTESTBIN).d $(GPUTESTBIN) $(GPUTESTBIN).d $(NIKTESTBIN) $(NIKTESTBIN).d $(WILDBENCHBIN) $(WILDBENCHBIN).d
 
--include $(OBJET:.o=.d) $(TESTBIN).d $(DISTTESTBIN).d $(GPUTESTBIN).d $(NIKTESTBIN).d
+-include $(OBJET:.o=.d) $(TESTBIN).d $(DISTTESTBIN).d $(GPUTESTBIN).d $(NIKTESTBIN).d $(WILDBENCHBIN).d

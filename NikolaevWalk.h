@@ -9,12 +9,17 @@
 // only on the point, never on its herd, coefficient, age or worker number.
 uint64_t NikolaevMix(uint64_t value);
 bool NikolaevDP(uint64_t low,uint64_t high,unsigned bits);
+// Distances are normalized so x(P)=x(Q+dG). Reject repeats and verify Q.
+bool NikolaevWildCollision(Secp256K1 *secp,Point target,Int first,Int second,Int &candidate);
 
 struct NikolaevWalkConfig {
   Secp256K1 *secp;
   NikolaevDomain domain;
   Point target;
   unsigned jumpBits;
+  // Experimental controls; defaults preserve the original starts and jumps.
+  Int tameMinimum;
+  bool profileSeeds;
   std::array<Int,64> distance;
   std::array<Point,64> jump;
 
@@ -46,6 +51,7 @@ public:
     bool restart;
     unsigned historySize,historyNext;
     std::array<HistoryPoint,HISTORY> history;
+    std::array<uint64_t,HISTORY> historyLow;
     State();
   };
 
@@ -53,21 +59,26 @@ public:
   std::vector<State> states;
   std::vector<NikolaevTrap> traps;
   uint64_t operations,dead,seeds,escapes;
+  double seedSeconds;
 
   NikolaevWalk(const NikolaevWalkConfig &config,uint64_t seed,unsigned lanes=256);
+  virtual ~NikolaevWalk() {}
   // One batched group addition per active walk, plus rare cycle escape additions.
-  void Step(unsigned dpBits);
-  bool Save(FILE *file) const;
-  bool Load(FILE *file);
-  bool Validate(bool includeHistory=false) const;
+  virtual void Step(unsigned dpBits);
+  virtual bool Save(FILE *file) const;
+  virtual bool Load(FILE *file);
+  virtual bool Validate(bool includeHistory=false) const;
+  virtual bool IsGPU() const { return false; }
   static void Canonical(State &state);
   static void BatchAdd(Secp256K1 *secp,std::vector<Point> &left,const std::vector<Point> &right);
 
-private:
+protected:
   std::mt19937_64 random;
+  Int SampleStart(uint32_t type);
+  void Seed();
+private:
   std::vector<Point> left,right;
   std::vector<unsigned> indices,selected;
-  void Seed();
   void Emit(const State &state);
   static int Repeated(const State &state);
   static void Remember(State &state);

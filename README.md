@@ -390,11 +390,45 @@ and executable regression tests in this tree.
 The interval is centered, tame starts use `[0,N/2]`, and wild offsets use
 `[-tau*N/4,tau*N/4]`. Odd widths are rounded up to an even model N.
 Every candidate key is verified against the original public key and interval.
+Opposite wild–wild DP collisions are also checked: normalized distances give
+the centered candidate `q = -(d1+d2)/2 mod n`. Equal distances are repeats;
+other candidates must match the centered public key before the center is added
+and the original key and range are verified. Collision counters are printed
+for the current run (they are not accumulated across checkpoint resumes).
+
+`make wild-benchmark` builds a separate paired experiment executable,
+`obj/<architecture>-cpu-release/wild_benchmark`. Run it from the repository root:
+
+```sh
+./obj/arm64-cpu-release/wild_benchmark 36 200 0 .0625 128 6 1 0 > experiments/research/ww-baseline36.csv
+```
+
+Arguments are interval bits, number of cases, tame lower bound divided by N,
+wild radius divided by N, wild lanes out of 256, DP bits, jump multiplier and
+dataset seed. Each case runs with wild–wild disabled and enabled on the same
+starts and jumps; execution order alternates. The first three cases cover both
+edges and the center; the remaining secrets are uniform. The operation limit is
+16 sqrt(N); unsolved cases are recorded, not discarded. CSV records walk
+additions (including cycle escapes), starts, collisions, duplicates, wall time
+and time spent computing starts. Walk additions exclude scalar multiplication
+work for starts. Timings exclude table/jump construction and process startup.
+This single-worker harness keeps all DP and does not model production table
+thinning or thread contention. Geometry changes leave jumps fixed; DP changes
+rebuild jumps with the normal DP-dependent scale. The final multiplier changes
+all 64 jumps, including cycle escape jumps. Experimental geometry and herd
+ratios are not production command-line options or checkpoint parameters.
+Run all eight screening profiles sequentially with
+`sh experiments/research/run_wild_experiments.sh`; `WW_BITS`, `WW_CASES` and
+`WW_DATASET` select the interval size, sample count and independent dataset.
+An optional final argument, `first_case`, starts at that case number while
+preserving the secret and walk seed streams. This permits disjoint shards;
+their operation counts match a single sequential run. Concurrent shards share
+CPU resources, so their wall times do not measure isolated solver throughput.
 
 Both herds use the same point-dependent jump table on equivalence classes
 `{P,-P}`. An even-y representative and signed coefficients track negations.
 Intersecting walks coalesce and can be recognized at a later distinguished
-point (DP); intermediate points are not inserted into the table. Ordinary steps
+point (DP); intermediate points are not inserted into the table. CPU steps
 use batched point additions with one field inversion per batch. Scalar
 multiplications are needed only for new starts. Two-cycles have a deterministic
 escape; a 32-point history provides exits from longer cycles via their minimum
@@ -450,17 +484,48 @@ coefficients, random generators, cycle histories, count and elapsed time.
 Positions are always saved, so `-ws` is unnecessary. Ctrl+C saves completed
 batches when `-w` is supplied. `-winfo` recognizes the format; `-wcheck` verifies
 DP coefficients, active positions and history. A resume may change the CPU
-thread count or override the storage budget with `-dpmax`.
+thread count, move walks between CPU and CUDA, or override the storage budget
+with `-dpmax`. CUDA saves download the complete walk histories and RNG state
+before writing the same portable checkpoint format.
 
-This implementation supports **local CPU workers** on ARM64 and x86-64. A CUDA
-DP walk kernel, network operation, merging and `-wsplit` are not implemented
-for this mode. Classic CPU/CUDA kangaroo remains available. Nikolaev and classic
-checkpoints use different formats and cannot be mixed.
+Local workers support CPU on ARM64/x86-64 and an experimental NVIDIA CUDA
+backend. Network operation, merging and `-wsplit` are not implemented for this
+mode. Nikolaev and classic checkpoints use different formats and cannot be mixed.
+
+On a Linux host with NVIDIA CUDA, build for the installed GPU architecture
+(`ccap=86` is an example; use the value for your device):
+
+```sh
+make -j4 gpu=1 wide=1 ccap=86 CUDA=/usr/local/cuda CXXCUDA=/usr/bin/g++ all
+./kangaroo -nikolaev -gpu -gpuId 0 -check
+./kangaroo -nikolaev -gpu -gpuId 0 -t 0 -d 8 -o result.txt in48.txt
+```
+
+Replace `in48.txt` with your input file. `-t 0` runs GPU walks only; `-t 4`
+adds four CPU workers. Multiple devices use `-gpuId 0,1`. A fresh search uses
+4096 walks per GPU, 128 CUDA threads per block and up to 64 steps per batch;
+custom `-g` grids are rejected. Resumed groups retain their saved walk counts.
+The GPU computes new start points, normalizes signed coefficients, advances
+walks, resolves two-cycles and history cycles, and emits DP. Seed distances are
+sampled on the host. Walks reaching DP stop until the next batch; histories
+remain resident on the GPU. CPU workers share the host DP table with GPU
+workers, so tame–wild and wild–wild collisions also work across devices.
+The first rate in the status line is total throughput; the GPU rate is its
+CUDA contribution. An operation limit may be exceeded by an in-flight batch.
+
+The CUDA backend currently uses per-walk field inversions and has not been
+profiled or tuned on NVIDIA hardware. Host tests and CUDA syntax checks do not
+establish GPU throughput or replace a real `-check` run. The GPU check compares
+128 single steps, complete histories and RNG state against CPU, changes the DP
+threshold, recovers a constructed wild–wild collision, exercises 64-step batches,
+and checks CPU/CUDA checkpoint transfer in both directions.
 
 `make test` covers the domains and signs, batch arithmetic exceptional cases,
 point/coefficient invariants, coalescence across herds and cycle histories,
 cycle escape, exact continuation after saving, truncated states and nested DP
-predicates. It also retains CPU tests of the CUDA scalar arithmetic formulas.
+predicates. It also tests the CUDA scalar/start/walk formulas on the CPU,
+including full-order carries, zero scalars, infinity, signed coefficients,
+cycle histories, counters, DP output and an increased DP threshold.
 
 ## Inspecting scored DP databases
 

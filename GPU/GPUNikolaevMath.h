@@ -18,7 +18,7 @@ NIK_INLINE bool Zero(const uint64_t *a) { return !(a[0]|a[1]|a[2]|a[3]); }
 NIK_INLINE void Clear(uint64_t *a) { for(int i=0;i<4;i++) a[i]=0; }
 template<class F> NIK_INLINE void Add(uint64_t *r,uint64_t *a,uint64_t *b) {
   uint64_t negative[4];
-  F::Neg(negative,b);
+  F::Negate(negative,b);
   F::Sub(r,a,negative);
 }
 template<class F> NIK_INLINE void Double(uint64_t *x,uint64_t *y,uint64_t *z) {

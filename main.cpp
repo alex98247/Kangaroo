@@ -61,7 +61,7 @@ void printUsage() {
   printf(" -o fileName: output result to fileName\n");
   printf(" -l: List cuda enabled devices\n");
   printf(" -check: Check GPU kernel vs CPU\n");
-  printf(" -nikolaev: Experimental Nikolaev / Gaudry-Schost CPU DP walks\n");
+  printf(" -nikolaev: Experimental Nikolaev / Gaudry-Schost CPU/CUDA DP walks\n");
   printf(" -tau value: Nikolaev wild interval factor, 2^-32 <= tau <= 2 (default 0.25)\n");
   printf(" -dpmax count: Nikolaev stored DP limit (default 1048576); raises DP bits at the limit\n");
   printf(" inFile: intput configuration file\n");

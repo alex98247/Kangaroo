@@ -2,6 +2,29 @@
 #define GPUNIKOLAEVH
 
 #include "../SECPK1/SECP256k1.h"
+#include "../NikolaevWalk.h"
+
+// Persistent CUDA walks. Only new seed coefficients and bounded DP results
+// cross PCIe during search; full cycle histories are read for checkpoints/checks.
+class GPUNikolaevWalk : public NikolaevWalk {
+public:
+  GPUNikolaevWalk(const NikolaevWalkConfig &config,uint64_t seed,int device,
+                 unsigned lanes=4096,unsigned batchSteps=64);
+  ~GPUNikolaevWalk() override;
+  void Step(unsigned dpBits) override;
+  bool Save(FILE *file) const override;
+  bool Load(FILE *file) override;
+  bool Validate(bool includeHistory=false) const override;
+  bool IsGPU() const override { return true; }
+  void Synchronize();
+private:
+  struct Device;
+  Device *backend;
+  unsigned batchSteps;
+  bool resident;
+  GPUNikolaevWalk(const GPUNikolaevWalk&)=delete;
+  GPUNikolaevWalk &operator=(const GPUNikolaevWalk&)=delete;
+};
 
 // Separate sampler backend: it does not reuse the classic kangaroo walk kernel.
 class GPUNikolaev {
